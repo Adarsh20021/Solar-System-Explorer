@@ -18,6 +18,14 @@ export const frame = {
   jd: clock.jd,
   mode: 'compressed' as ScaleMode,
   origin: { x: 0, y: 0, z: 0 } as Vec3,
+  /**
+   * Orbit-mode pan: how far (display units, ecliptic axes) the orbit pivot has
+   * been dragged away from the focused body. The origin is focus + panOffset,
+   * so the pivot still travels with the body while sitting anywhere near it.
+   */
+  panOffset: { x: 0, y: 0, z: 0 } as Vec3,
+  /** Set to ask the camera to glide the pan offset back to zero. */
+  recentring: false,
   /** Absolute display positions of catalogue bodies by id. */
   display: new Map<string, Vec3>(),
   /** Heliocentric positions (AU) of catalogue bodies by id. */

@@ -68,7 +68,7 @@ export function Scene() {
         <Markers />
         <MeasureLine />
       </World>
-      <OrbitControls makeDefault enablePan={false} enableDamping dampingFactor={0.08} zoomSpeed={1.1} rotateSpeed={0.6} minDistance={0.001} maxDistance={3e5} />
+      <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9}enableDamping dampingFactor={0.08} zoomSpeed={1.1} rotateSpeed={0.6} minDistance={0.001} maxDistance={3e5} />
       <CameraController />
       <Labels />
       <Picking />

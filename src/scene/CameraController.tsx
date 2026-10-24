@@ -58,6 +58,7 @@ export function CameraController() {
   const lastScale = useRef<ScaleMode>(scale);
   const keys = useRef(new Set<string>());
   const look = useRef({ dragging: false, x: 0, y: 0 });
+  const prevNav = useRef(nav);
 
   // ---- Fly-to ----
   useEffect(() => {
@@ -75,10 +76,17 @@ export function CameraController() {
 
   function startFlight(to: TargetKey) {
     const s = store.get();
+    // A second click on the body we're already flying to shouldn't restart the flight.
+    if (flight.current && flight.current.to === to) return;
     const target: Vec3 = { x: 0, y: 0, z: 0 };
     if (!targetDisplay(to, frame.jd, s.scale, target)) return;
-    const fromKey = s.nav === 'free' ? null : lastFocus.current;
+    const panned = frame.panOffset.x !== 0 || frame.panOffset.y !== 0 || frame.panOffset.z !== 0;
+    // Start from the exact current pivot: a moving body if we were orbiting it
+    // un-panned, otherwise the fixed point in space we were looking at.
+    const fromKey = s.nav === 'free' || panned || flight.current ? null : lastFocus.current;
     const fromPoint = { ...frame.origin };
+    frame.panOffset.x = frame.panOffset.y = frame.panOffset.z = 0;
+    frame.recentring = false;
     const d0 = Math.max(camera.position.length(), 1e-6);
     const d1 = viewDistance(to, s.scale);
     const sep = Math.hypot(target.x - fromPoint.x, target.y - fromPoint.y, target.z - fromPoint.z);
@@ -97,6 +105,9 @@ export function CameraController() {
     if (lastScale.current === scale) return;
     const old = lastScale.current;
     lastScale.current = scale;
+    // A pan offset in the old scale's units means nothing in the new one.
+    frame.panOffset.x = frame.panOffset.y = frame.panOffset.z = 0;
+    frame.recentring = false;
     const focus = store.get().focus;
     const ratio = camera.position.length() / viewDistance(focus, old);
     camera.position.setLength(Math.max(viewDistance(focus, scale) * Math.min(Math.max(ratio, 0.2), 50), 1e-6));
@@ -164,12 +175,57 @@ export function CameraController() {
       camera.position.set(0, 0, 0);
       camera.lookAt(dir);
       if (controls) controls.enabled = false;
+    } else if (prevNav.current === 'free' && !flight.current) {
+      // Leaving free-fly: orbit around the point we were looking at, not the
+      // focused body, by keeping it as a pan offset from the focus. (H re-centres.)
+      const d = Math.max(viewDistance(store.get().focus, store.get().scale) * 0.5, 1e-6);
+      const fwd = new Vector3();
+      camera.getWorldDirection(fwd);
+      const pivot = worldToDisplayDelta(fwd.multiplyScalar(d), { x: 0, y: 0, z: 0 });
+      const focusPos: Vec3 = { x: 0, y: 0, z: 0 };
+      if (targetDisplay(store.get().focus, frame.jd, store.get().scale, focusPos)) {
+        frame.panOffset.x = frame.origin.x + pivot.x - focusPos.x;
+        frame.panOffset.y = frame.origin.y + pivot.y - focusPos.y;
+        frame.panOffset.z = frame.origin.z + pivot.z - focusPos.z;
+        frame.origin.x += pivot.x;
+        frame.origin.y += pivot.y;
+        frame.origin.z += pivot.z;
+        camera.position.set(0, 0, 0).sub(new Vector3().copy(fwd));
+      }
+      if (controls) {
+        controls.target.set(0, 0, 0);
+        controls.enabled = true;
+        controls.update();
+      }
     } else if (controls && !flight.current) {
       controls.enabled = true;
     }
+    prevNav.current = nav;
   }, [nav, camera, controls]);
 
-  useFrame(() => {
+  // ---- H: re-centre on the focused body (or fly back to it if already centred) ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.code !== 'KeyH') return;
+      const s = store.get();
+      if (s.nav === 'free') {
+        store.flyTo(s.focus);
+        return;
+      }
+      const p = frame.panOffset;
+      if (Math.hypot(p.x, p.y, p.z) > 1e-9) {
+        frame.recentring = true;
+        store.set({ announce: `Re-centred on ${targetName(s.focus)}` });
+      } else {
+        store.flyTo(s.focus);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useFrame((_, dt) => {
     const s = store.get();
     const focusPos: Vec3 = { x: 0, y: 0, z: 0 };
 
@@ -237,14 +293,40 @@ export function CameraController() {
       controls.zoomSpeed = s.scale === 'true' ? (d > 5e4 ? 3.2 : 2) : 1.1;
     }
 
-    // Orbit mode: origin follows the focus.
+    // Pan (right-drag / Shift-drag): OrbitControls moved its target off (0,0,0).
+    // Fold that into the pan offset and shift the camera back by the same
+    // amount, so the view is unchanged but the pivot stays at the origin
+    // (keeping the floating origin, and its precision, where you're looking).
+    if (controls && controls.target.lengthSq() > 0) {
+      const t = controls.target;
+      const d = worldToDisplayDelta(t, { x: 0, y: 0, z: 0 });
+      frame.panOffset.x += d.x;
+      frame.panOffset.y += d.y;
+      frame.panOffset.z += d.z;
+      // Only a real drag cancels a re-centre, not the damping's tail-off.
+      if (t.length() > camera.position.length() * 0.004) frame.recentring = false;
+      camera.position.sub(t);
+      t.set(0, 0, 0);
+    }
+    if (frame.recentring) {
+      const k = Math.exp(-dt * 6);
+      const p = frame.panOffset;
+      p.x *= k;
+      p.y *= k;
+      p.z *= k;
+      if (Math.hypot(p.x, p.y, p.z) < targetRadius(s.focus, s.scale) * 1e-3) {
+        p.x = p.y = p.z = 0;
+        frame.recentring = false;
+      }
+    }
+
+    // Orbit mode: origin follows the focus (plus any pan).
     if (targetDisplay(s.focus, frame.jd, s.scale, focusPos)) {
-      frame.origin.x = focusPos.x;
-      frame.origin.y = focusPos.y;
-      frame.origin.z = focusPos.z;
+      frame.origin.x = focusPos.x + frame.panOffset.x;
+      frame.origin.y = focusPos.y + frame.panOffset.y;
+      frame.origin.z = focusPos.z + frame.panOffset.z;
     }
     lastFocus.current = s.focus;
-    if (controls && controls.target.lengthSq() > 0) controls.target.set(0, 0, 0);
     frame.cameraWorld.copy(camera.position);
   }, -2);
 

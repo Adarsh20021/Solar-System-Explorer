@@ -29,6 +29,15 @@ function project(local: Vector3, camera: PerspectiveCamera, w: number, h: number
 
 const els = new Map<string, HTMLButtonElement>();
 
+/**
+ * A click on a body: fly there (which also selects it). While the distance
+ * tool is picking, a click only picks — the camera stays put.
+ */
+function activate(t: string) {
+  if (store.get().measure.picking) store.select(t);
+  else store.flyTo(t);
+}
+
 function element(c: Candidate): HTMLButtonElement {
   let el = els.get(c.key);
   if (!el) {
@@ -38,13 +47,9 @@ function element(c: Candidate): HTMLButtonElement {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       const t = el!.dataset.target;
-      if (t) store.select(t);
+      if (t) activate(t);
     });
-    el.addEventListener('dblclick', (e) => {
-      e.stopPropagation();
-      const t = el!.dataset.target;
-      if (t) store.flyTo(t);
-    });
+    el.addEventListener('dblclick', (e) => e.stopPropagation());
     overlay.root?.appendChild(el);
     els.set(c.key, el);
   }
@@ -290,26 +295,21 @@ export function Picking() {
       }
       return best;
     };
-    const pd = (e: PointerEvent) => (down.current = { x: e.clientX, y: e.clientY, t: performance.now() });
+    const pd = (e: PointerEvent) => (down.current = e.button === 0 && !e.shiftKey ? { x: e.clientX, y: e.clientY, t: performance.now() } : null);
     const pu = (e: PointerEvent) => {
       const d = down.current;
       down.current = null;
-      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 500) return;
+      // Only a short, still, left click counts; drags orbit/pan the camera instead.
+      if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 500) return;
       if (store.get().nav === 'free') return;
       const hit = pick(e.clientX, e.clientY);
-      if (hit) store.select(hit);
-    };
-    const dbl = (e: MouseEvent) => {
-      const hit = pick(e.clientX, e.clientY);
-      if (hit) store.flyTo(hit);
+      if (hit) activate(hit);
     };
     el.addEventListener('pointerdown', pd);
     el.addEventListener('pointerup', pu);
-    el.addEventListener('dblclick', dbl);
     return () => {
       el.removeEventListener('pointerdown', pd);
       el.removeEventListener('pointerup', pu);
-      el.removeEventListener('dblclick', dbl);
     };
   }, [gl, camera]);
   return null;

@@ -3,8 +3,10 @@ import { store, useApp } from './appStore';
 
 const SHORTCUTS: [string, string][] = [
   ['/', 'Search'],
-  ['Click · double-click', 'Select · fly to'],
+  ['Click', 'Fly to a body'],
   ['Drag · scroll', 'Orbit · zoom'],
+  ['Right-drag · Shift-drag', 'Pan (move around freely)'],
+  ['H', 'Re-centre on the focused body'],
   ['Space', 'Play / pause'],
   ['[  ]', 'Slower / faster'],
   ['R', 'Reverse time'],
